@@ -1,0 +1,421 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum TenantType {
+  COOPERATIVE_CREDIT_SOCIETY
+  MULTI_STATE_COOPERATIVE
+  CHIT_FUND
+  MONEY_LENDER
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING
+  CANCELLED
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  INSTITUTION_ADMIN
+  LOAN_OFFICER
+  RECOVERY_OFFICER
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum LoanType {
+  PERSONAL
+  BUSINESS
+  GOLD
+  VEHICLE
+  HOME
+  EDUCATION
+  CHIT
+  MICROFINANCE
+  OTHER
+}
+
+enum LoanStatus {
+  PENDING
+  APPROVED
+  DISBURSED
+  ACTIVE
+  CLOSED
+  DEFAULTED
+  WRITTEN_OFF
+}
+
+enum InstallmentStatus {
+  PENDING
+  PAID
+  OVERDUE
+  PARTIAL
+}
+
+enum NpaStatus {
+  ACTIVE
+  RECOVERED
+  WRITTEN_OFF
+  LEGAL
+}
+
+enum LegalCaseType {
+  MCS_ACT_101
+  MCS_ACT_91
+  NI_ACT_138
+  ARBITRATION
+  SUMMARY_SUIT
+  OTHER_COURT
+}
+
+enum LegalCaseStatus {
+  FILED
+  NOTICE_SENT
+  HEARING
+  JUDGMENT
+  EXECUTION
+  SETTLED
+  DISMISSED
+  CLOSED
+}
+
+enum RiskCategory {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum NotificationType {
+  BORROWER_MATCH
+  NPA_ALERT
+  LOAN_DUE
+  LEGAL_UPDATE
+  SYSTEM
+}
+
+enum SubscriptionPlan {
+  STARTER
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  TRIAL
+}
+
+enum AuditAction {
+  LOGIN
+  LOGOUT
+  CREATE
+  UPDATE
+  DELETE
+  VIEW
+  EXPORT
+  LEGAL_ACTION
+}
+
+// ─── Models ──────────────────────────────────────────────────────────────────
+
+model Tenant {
+  id            String       @id @default(uuid())
+  name          String
+  slug          String       @unique
+  type          TenantType
+  status        TenantStatus @default(PENDING)
+  registrationNo String?
+  address       String?
+  city          String?
+  state         String?
+  pincode       String?
+  phone         String?
+  email         String?
+  logoUrl       String?
+  settings      Json         @default("{}")
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  users         User[]
+  loans         Loan[]
+  npaRecords    NpaRecord[]
+  legalCases    LegalCase[]
+  subscriptions Subscription[]
+  auditLogs     AuditLog[]
+
+  @@index([type])
+  @@index([status])
+  @@map("tenants")
+}
+
+model User {
+  id            String     @id @default(uuid())
+  tenantId      String?
+  email         String     @unique
+  passwordHash  String
+  firstName     String
+  lastName      String
+  phone         String?
+  role          UserRole
+  status        UserStatus @default(ACTIVE)
+  twoFactorEnabled Boolean @default(false)
+  twoFactorSecret  String?
+  lastLoginAt   DateTime?
+  refreshToken  String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  tenant        Tenant?    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  loansCreated  Loan[]     @relation("LoanCreatedBy")
+  legalCases    LegalCase[] @relation("LegalCaseCreatedBy")
+  notifications Notification[]
+  auditLogs     AuditLog[]
+
+  @@index([tenantId])
+  @@index([role])
+  @@map("users")
+}
+
+model Borrower {
+  id              String   @id @default(uuid())
+  fullName        String
+  aadhaarEncrypted String? @unique
+  panEncrypted    String?  @unique
+  mobile          String
+  email           String?
+  address         String?
+  city            String?
+  state           String?
+  pincode         String?
+  dateOfBirth     DateTime?
+  riskScore       Int      @default(0)
+  riskCategory    RiskCategory @default(LOW)
+  isBlacklisted   Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  documents       BorrowerDocument[]
+  loans           Loan[]
+  npaRecords      NpaRecord[]
+  legalCases      LegalCase[]
+
+  @@index([mobile])
+  @@index([fullName])
+  @@index([riskCategory])
+  @@map("borrowers")
+}
+
+model BorrowerDocument {
+  id          String   @id @default(uuid())
+  borrowerId  String
+  type        String
+  fileName    String
+  fileUrl     String
+  uploadedAt  DateTime @default(now())
+
+  borrower    Borrower @relation(fields: [borrowerId], references: [id], onDelete: Cascade)
+
+  @@index([borrowerId])
+  @@map("borrower_documents")
+}
+
+model Loan {
+  id              String     @id @default(uuid())
+  tenantId        String
+  borrowerId      String
+  createdById     String
+  loanNumber      String     @unique
+  loanType        LoanType
+  amount          Decimal    @db.Decimal(15, 2)
+  interestRate    Decimal    @db.Decimal(5, 2)
+  tenureMonths    Int
+  emiAmount       Decimal    @db.Decimal(15, 2)
+  status          LoanStatus @default(PENDING)
+  disbursementDate DateTime?
+  maturityDate    DateTime?
+  outstandingAmount Decimal  @db.Decimal(15, 2) @default(0)
+  purpose         String?
+  collateral      String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  tenant          Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  borrower        Borrower   @relation(fields: [borrowerId], references: [id])
+  createdBy       User       @relation("LoanCreatedBy", fields: [createdById], references: [id])
+  installments    LoanInstallment[]
+  npaRecords      NpaRecord[]
+  legalCases      LegalCase[]
+
+  @@index([tenantId])
+  @@index([borrowerId])
+  @@index([status])
+  @@index([loanNumber])
+  @@map("loans")
+}
+
+model LoanInstallment {
+  id            String            @id @default(uuid())
+  loanId        String
+  installmentNo Int
+  dueDate       DateTime
+  amount        Decimal           @db.Decimal(15, 2)
+  principal     Decimal           @db.Decimal(15, 2)
+  interest      Decimal           @db.Decimal(15, 2)
+  status        InstallmentStatus @default(PENDING)
+  paidDate      DateTime?
+  paidAmount    Decimal?          @db.Decimal(15, 2)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  loan          Loan              @relation(fields: [loanId], references: [id], onDelete: Cascade)
+
+  @@unique([loanId, installmentNo])
+  @@index([loanId])
+  @@index([status])
+  @@index([dueDate])
+  @@map("loan_installments")
+}
+
+model NpaRecord {
+  id              String    @id @default(uuid())
+  tenantId        String
+  borrowerId      String
+  loanId          String
+  status          NpaStatus @default(ACTIVE)
+  overdueAmount   Decimal   @db.Decimal(15, 2)
+  overdueDays     Int
+  classifiedAt    DateTime  @default(now())
+  recoveredAt     DateTime?
+  recoveryAmount  Decimal?  @db.Decimal(15, 2)
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  borrower        Borrower  @relation(fields: [borrowerId], references: [id])
+  loan            Loan      @relation(fields: [loanId], references: [id])
+
+  @@index([tenantId])
+  @@index([borrowerId])
+  @@index([status])
+  @@map("npa_records")
+}
+
+model LegalCase {
+  id              String          @id @default(uuid())
+  tenantId        String
+  borrowerId      String
+  loanId          String?
+  createdById     String
+  caseNumber      String          @unique
+  caseType        LegalCaseType
+  status          LegalCaseStatus @default(FILED)
+  courtName       String?
+  filingDate      DateTime
+  claimAmount     Decimal         @db.Decimal(15, 2)
+  description     String?
+  nextHearingDate DateTime?
+  documents       Json            @default("[]")
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  borrower        Borrower        @relation(fields: [borrowerId], references: [id])
+  loan            Loan?           @relation(fields: [loanId], references: [id])
+  createdBy       User            @relation("LegalCaseCreatedBy", fields: [createdById], references: [id])
+  updates         LegalCaseUpdate[]
+
+  @@index([tenantId])
+  @@index([borrowerId])
+  @@index([status])
+  @@map("legal_cases")
+}
+
+model LegalCaseUpdate {
+  id          String   @id @default(uuid())
+  caseId      String
+  title       String
+  description String?
+  hearingDate DateTime?
+  createdAt   DateTime @default(now())
+
+  legalCase   LegalCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId])
+  @@map("legal_case_updates")
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  isRead    Boolean          @default(false)
+  metadata  Json             @default("{}")
+  createdAt DateTime         @default(now())
+
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@map("notifications")
+}
+
+model Subscription {
+  id          String             @id @default(uuid())
+  tenantId    String
+  plan        SubscriptionPlan
+  status      SubscriptionStatus @default(TRIAL)
+  startDate   DateTime           @default(now())
+  endDate     DateTime?
+  maxUsers    Int                @default(10)
+  maxLoans    Int                @default(1000)
+  price       Decimal            @db.Decimal(10, 2) @default(0)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("subscriptions")
+}
+
+model AuditLog {
+  id          String      @id @default(uuid())
+  tenantId    String?
+  userId      String?
+  action      AuditAction
+  entity      String
+  entityId    String?
+  description String?
+  ipAddress   String?
+  userAgent   String?
+  metadata    Json        @default("{}")
+  createdAt   DateTime    @default(now())
+
+  tenant      Tenant?     @relation(fields: [tenantId], references: [id])
+  user        User?       @relation(fields: [userId], references: [id])
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([action])
+  @@index([entity])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
